@@ -170,11 +170,11 @@ def dc_subtraction_double_sweep_torch(data: torch.Tensor, dual_ascan: bool) -> t
 
     # Split into even (forward) and odd (reverse) A-scans
     corrected_1 = data[0::2, :] # every even A-scan
+    corrected_2 = data[1::2, :] # every odd A-scan
 
     if dual_ascan:
-        corrected_2 = torch.flip(data[1::2, :], dims=[1]) # flip the odd A-scans to align with the even ones
-    else:
-        corrected_2 = data[1::2, :] # every odd A-scan
+        corrected_2 = torch.flip(corrected_2, dims=[1]) # flip the odd A-scans to align with the even ones
+        # corrected_1 = torch.flip(corrected_1, dims=[1]) # flip the even A-scans to align with the odd ones
 
     # Remove DC component by subtracting the median spectrum
     # Subtract median (DC removal) along each spectrum (per column)
@@ -260,52 +260,27 @@ def set_dispersion_coefficients_torch(data: torch.Tensor, maxDispOrders, coefRan
     return arrCountDispCoeff
 
 
-def cal_cost_function_torch(data: torch.Tensor, maxDispOrders, arrCountDispCoeff: list, dispersion_mode: int = 0) -> torch.Tensor:
-    """
-    Compute an entropy-based cost for OCT data after dispersion phase compensation.
-    This function:
-    - Applies dispersion compensation via `comp_dis_phase_torch`.
-    - Computes the magnitude-squared FFT along the last dimension.
-    - Selects a region of interest (negative-frequency half, excluding 50 edge samples).
-    - Normalizes the ROI to a probability distribution.
-    - Returns the base-10 Shannon entropy sum (sum_i p_i * log10(p_i)) as the cost.
-    Parameters
-    ----------
-    data : torch.Tensor
-        Input interferometric data of shape (N, L), where FFT is computed along the
-        last dimension (L). Typically complex-valued after dispersion compensation.
-    maxDispOrders
-        Dispersion model order(s) forwarded to `comp_dis_phase_torch`.
-    arrCountDispCoeff : list
-        1D list of length >= max(0, maxDispOrders - 1) containing real-valued dispersion coefficients.
-    Returns
-    -------
-    torch.Tensor
-        A scalar tensor containing the entropy cost. Lower (more negative) values
-        generally correspond to sharper spectra.
-    Notes
-    -----
-    - ROI selection uses the negative-frequency half with edges excluded:
-      indices [L/2 + 50 : L - 50]. This assumes `data` is 2D (N, L).
-    - A small epsilon (1e-12) is added inside the logarithm to avoid NaNs.
-    - The normalization divides by the sum over the ROI; ensure it is nonzero.
-    - The entropy is computed with log base 10 and without a leading minus sign.
-      For conventional Shannon entropy, negate the result.
-    - Operations are differentiable and suitable for gradient-based optimization,
-      assuming `comp_dis_phase_torch` is differentiable.
-    """
-    """"""
-    data_disp_comp = comp_dis_phase_torch(data, maxDispOrders, arrCountDispCoeff, mode=dispersion_mode)
+def cal_cost_function_torch(raw_data_list: torch.Tensor, maxDispOrders, arrCountDispCoeff: list, dispersion_mode: int = 0) -> torch.Tensor:
 
-    # FFT magnitude squared
-    toct = torch.abs(torch.fft.ifft(data_disp_comp, dim=-1)) ** 2
-    
-    # Avoid edges
-    # roi_oct = toct[:, 50 : int(data_disp_comp.shape[1] / 2) - 50]#this is the positive half
-    roi_oct = toct[:, int(data_disp_comp.shape[1] / 2) + 50 : -50] #take the negative part
-    
+    temp_frames = []
+
+    for idx in range(0, len(raw_data_list)):
+        data_disp_comp = comp_dis_phase_torch(raw_data_list[idx], maxDispOrders, arrCountDispCoeff, mode=dispersion_mode)
+
+        # FFT magnitude squared
+        toct = torch.abs(torch.fft.ifft(data_disp_comp, dim=-1))
+        
+        # Avoid edges
+        temp_frame = toct[:, int(data_disp_comp.shape[1] / 2) + 50 : -50] #take the negative part
+
+        temp_frames.append(temp_frame)
+
+    temp_frames = torch.stack(temp_frames, dim=0)
+
+    temp_frames = temp_frames**2
+
     # Normalize
-    norm_oct = roi_oct / torch.sum(roi_oct)
+    norm_oct = temp_frames / torch.sum(temp_frames, dim=None, keepdim=False)
     
     # Shannon entropy
     eps = 1e-12#this is to avoid nan
@@ -366,6 +341,102 @@ def comp_dis_phase_torch(data: torch.Tensor, max_disp_orders, arrCountDispCoeff:
     k_axis   = k_linear.expand(line_per_frame, -1)
 
     if mode == 0:
+
+        # H, W = data.shape
+
+        # x_input = torch.linspace(1.0, -1.0, W, device=device) - 1.0
+        # # polynomial
+        # x_warp = x_input + (arrCountDispCoeff[0] * 0.001) * x_input ** 2
+        #         # + (arrCountDispCoeff[1] * 0.001) * (x_input ** 3)
+
+        # # normalize back to [0..1] and map to pixel index [0..H-1]
+        # denom = (x_warp.max() - x_warp.min()).clamp_min(1e-12)
+        # x_warp_norm = (x_warp - x_warp.min()) / denom
+
+        # # ---- build sampling grid for grid_sample ----
+        # x_norm = 2.0 * x_warp_norm - 1.0          # shape (W,)
+        # y_norm = 2.0 * torch.arange(H, device=device) / (H - 1) - 1.0  # shape (H,)
+
+        # # make (H, W) grid: rows repeat y, columns repeat x
+        # grid_x = x_norm.view(1, W).expand(H, W)
+        # grid_y = y_norm.view(H, 1).expand(H, W)
+        # grid = torch.stack([grid_x, grid_y], dim=-1).unsqueeze(0)      # (1, H, W, 2)
+
+        # # ---- sample ----
+        # img_bchw = data.view(1, 1, H, W)
+        # out = F.grid_sample(
+        #     img_bchw, grid,
+        #     mode="bilinear",
+        #     padding_mode="zeros",
+        #     align_corners=True
+        # )
+        # result = out[0, 0]  # (H, W)
+
+        # # # Amplitude/phase
+        # # amp   = torch.abs(result)
+        # # phase = torch.angle(result)
+
+        # # phase = phase + arrCountDispCoeff[1] * k_axis.pow(2)
+
+        # # # Recombine amplitude and phase: amp * exp(1j*phase)
+        # # result = amp * torch.exp(1j*phase)
+
+        # return result
+
+        # linear_scale = (H + (arrCountDispCoeff[0] )) / H
+
+        # x_input = torch.linspace(0.0, 1.0, W, device=device)
+        # x_warp = linear_scale * x_input
+        # x_warp = 2.0 * x_warp - 1.0
+
+        # # # ---- build sampling grid for grid_sample ----
+        # # y_norm = y_warp        # shape (H,)
+        # x_norm = x_warp        # shape (W,)
+        # # x_norm = 2.0 * torch.arange(W, device=device) / (W - 1) - 1.0  # shape (W,)
+        # y_norm = 2.0 * torch.arange(H, device=device) / (H - 1) - 1.0  # shape (H,)
+
+        # # make (H, W) grid: rows repeat y, columns repeat x
+        # grid_x = x_norm.view(1, W).expand(H, W)
+        # grid_y = y_norm.view(H, 1).expand(H, W)
+        # grid = torch.stack([grid_x, grid_y], dim=-1).unsqueeze(0)      # (1, H, W, 2)
+
+        # # ---- sample ----
+        # img_bchw = data.view(1, 1, H, W)
+        # out = F.grid_sample(
+        #     img_bchw, grid,
+        #     mode="bilinear",
+        #     padding_mode="zeros",
+        #     align_corners=True
+        # )
+        # result = out[0, 0]  # (H, W)
+
+        # return result
+
+        # offset = 2 * arrCountDispCoeff[0] / H
+
+        # # ---- build sampling grid for grid_sample ----
+        # # grid_sample expects normalized coords in [-1, 1]
+        # # x: width axis, y: height axis
+        # x_norm = torch.linspace(-1.0, 1.0, W, device=device) + offset  # over depth
+        # y_norm = torch.linspace(-1.0, 1.0, H, device=device) 
+
+        # # make (H, W) grid: rows repeat y, columns repeat x
+        # grid_x = x_norm.view(1, W).expand(H, W)
+        # grid_y = y_norm.view(H, 1).expand(H, W)
+        # grid = torch.stack([grid_x, grid_y], dim=-1).unsqueeze(0)      # (1, H, W, 2)
+
+        # # ---- sample ----
+        # img_bchw = data.view(1, 1, H, W)
+        # out = F.grid_sample(
+        #     img_bchw, grid,
+        #     mode="bilinear",
+        #     padding_mode="zeros",
+        #     align_corners=True
+        # )
+        # result = out[0, 0]  # (H, W)
+
+        # return result
+
         for i in range(2):
             phase = phase + arrCountDispCoeff[i] * k_axis.pow(i + 2)
 
@@ -426,65 +497,6 @@ def comp_dis_phase_torch(data: torch.Tensor, max_disp_orders, arrCountDispCoeff:
     data_disp_comp = amp * torch.exp(1j*phase)
     return data_disp_comp
 
-# def comp_dis_phase_torch(data: torch.Tensor, max_disp_orders, arrCountDispCoeff: torch.Tensor) -> torch.Tensor:
-#     """
-#     Dispersion-phase compensation for complex OCT data using PyTorch.
-#     This function decomposes a complex-valued signal into amplitude and phase, adds a
-#     polynomial dispersion phase term across a normalized k-axis, and recombines the
-#     amplitude with the corrected phase. The dispersion phase is modeled as:
-#         phase += sum_{i=0}^{n_terms-1} coeff[i] * k^(i+2)
-#     i.e., powers k^2, k^3, ..., k^{max_disp_orders}, where n_terms = max(0, max_disp_orders - 1).
-#     Parameters
-#     ----------
-#     data : torch.Tensor
-#         Complex-valued tensor of shape (line_per_frame, scan_pts). Must be a complex dtype
-#         (e.g., torch.complex64 or torch.complex128). The device and dtype drive internal computations.
-#     max_disp_orders : int
-#         Maximum polynomial order of the dispersion phase to apply. If <= 1, no dispersion phase is added.
-#     arrCountDispCoeff : torch.Tensor
-#         1D tensor of length >= max(0, max_disp_orders - 1) containing real-valued dispersion coefficients
-#         [c2, c3, ..., c_{max_disp_orders}]. Should reside on the same device as `data` and use a real dtype
-#         compatible with `data`'s real component.
-#     Returns
-#     -------
-#     torch.Tensor
-#         Complex-valued tensor of the same shape and dtype as `data`, with dispersion compensation applied.
-#     Notes
-#     -----
-#     - The k-axis is constructed as a linearly spaced vector in [-1, 1] of length `scan_pts`,
-#       broadcast across lines, and then shifted by -1.0, resulting in values in [-2, 0].
-#     - Computational complexity is O(line_per_frame * scan_pts * n_terms).
-#     - No in-place modifications are made to the input.
-#     Examples
-#     --------
-#     >>> import torch
-#     >>> data = torch.ones(2, 4, dtype=torch.complex64)
-#     >>> coeffs = torch.tensor([0.1, -0.01], dtype=data.real.dtype, device=data.device)
-#     >>> out = comp_dis_phase_torch(data, max_disp_orders=3, arrCountDispCoeff=coeffs)
-#     >>> out.shape
-#     torch.Size([2, 4])
-#     """
-
-#     # Amplitude/phase
-#     amp   = torch.abs(data)
-#     phase = torch.angle(data)
-
-#     line_per_frame, scan_pts = data.shape
-
-#     # k-axis (broadcasted across lines)
-#     k_linear = torch.linspace(-1.0, 1.0, scan_pts, device=data.device, dtype=data.dtype)
-#     k_axis   = k_linear.unsqueeze(0).expand(line_per_frame, -1) - 1.0
-
-#     # Apply dispersion phase terms: i from 0..max_disp_orders-2 -> power i+2
-#     # (matches your NumPy loop)
-#     n_terms = max(0, max_disp_orders - 1)
-#     for i in range(n_terms):
-#         phase = phase + arrCountDispCoeff[i] * k_axis.pow(i + 2)
-
-#     # Recombine amplitude and phase: amp * exp(1j*phase)
-#     data_disp_comp = amp * torch.exp(1j*phase)
-#     return data_disp_comp
-
 def unpack12_torch(buf: torch.Tensor) -> torch.Tensor:
     assert buf.dtype == torch.uint8, "Input must be torch.uint8"
     n_triplets = buf.numel() // 3
@@ -495,12 +507,14 @@ def unpack12_torch(buf: torch.Tensor) -> torch.Tensor:
 
     out = torch.empty(n_triplets * 2, dtype=torch.int32, device=buf.device)
     out[0::2] = b0 | ((b1 & 0x0F) << 8)
-    out[1::2] = (b1 >> 4) | (b2 << 4)
+    out[1::2] = (b1 >> 4) | ((b2 & 0xFF) << 4)  # defensive, b2 is already uint8→int32
+
+    out = out << 4 #we need to shift left by 4 bits to get the correct 12-bit values
 
     return out.to(dtype=torch.float32)  # or torch.uint16 if unsigned
 
 
-def process_unp(unp_file_path:Path, meta: unp_meta, auto_dispersion:bool=False, flip_coeffs:bool=False) -> np.ndarray:
+def process_unp(unp_file_path:Path, meta: unp_meta, auto_dispersion:bool=False, auto_disp_frames_num = 1, flip_coeffs:bool=False) -> np.ndarray:
 
     show_info("Starting unp file processing...")
     
@@ -529,72 +543,89 @@ def process_unp(unp_file_path:Path, meta: unp_meta, auto_dispersion:bool=False, 
         hamming = hamming.unsqueeze(0).repeat(meta.height, 1)
         dispMaxOrder = 3
 
-        # auto dispersion (does not support split dispersion yet, only calculates c2 and c3 for the whole volume, global mode)
+        # auto dispersion (now support split dispersion)
         #this is for experimental only
-        if auto_dispersion:
-            # move to center frame in binary file
-            byte_reader.seek(int(data_size_bytes) * int(meta.depth/2), 0)
+        if auto_dispersion: #add averaging in the dispersion coefficient calculation
+            ref_num = int(meta.depth/2)
+            temp_raw_data = []
+            for idx in range(0, auto_disp_frames_num):
+                
+                # move to center frame in binary file
+                byte_reader.seek(int(data_size_bytes) * (ref_num + idx), 0)
 
-            if meta.packed:
-                raw_data = np.frombuffer(byte_reader.read(data_size_bytes), dtype="<u1")
-                if raw_data.size != data_size_bytes:
-                    pass
+                raw = torch.zeros((meta.height, meta.width), dtype=torch.float32, device=device)
+
+                if meta.packed:
+                    raw_data = np.frombuffer(byte_reader.read(data_size_bytes), dtype="<u1")
+                    if raw_data.size != data_size_bytes:
+                        pass
+
+                    else:
+                        raw_data = torch.tensor(raw_data).to(device)
+                        raw = unpack12_torch(raw_data)
+                        raw = raw.reshape((meta.height, meta.width))
 
                 else:
-                    raw_data = torch.tensor(raw_data).to(device)
-                    raw = unpack12_torch(raw_data)
-                    raw = raw.reshape((meta.height, meta.width))
+                    raw_data = np.frombuffer(byte_reader.read(data_size_bytes), dtype=np.uint16)
+                    if raw_data.size != meta.height * meta.width:
+                        pass
 
-                    if meta.dcSubtract:
-                    # Subtract the DC signal
-                        subtracted_signal = dc_subtraction_double_sweep_torch(raw,dual_ascan=meta.dual_ascan)
                     else:
-                        subtracted_signal = raw
+                        raw = raw_data.reshape((meta.height, meta.width)).astype(np.float32)
+                        raw = torch.tensor(raw).to(device)
 
-                    # Hamming windowing
-                    hamming_signal = subtracted_signal * hamming
 
-                    dispersion_coeffs = set_dispersion_coefficients_torch(hamming_signal, maxDispOrders=dispMaxOrder, coefRange=100, dispersion_mode=meta.dispersion_mode)
-                    c2,c3 = dispersion_coeffs
-                    
-                    if flip_coeffs:
-                        if c2 < 0:
-                            c2 = c2 * -1
-                            c3 = c3 * -1
-                            
-                    meta.c2A = int(c2)
-                    meta.c3A = int(c3)
+                if meta.dcSubtract:
+                # Subtract the DC signal
+                    subtracted_signal = dc_subtraction_double_sweep_torch(raw, dual_ascan=meta.dual_ascan)
+                else:
+                    subtracted_signal = raw
+
+                # Hamming windowing
+                hamming_signal = subtracted_signal * hamming
+                temp_raw_data.append(hamming_signal)
+
+            temp_raw_data = torch.stack(temp_raw_data, dim=0)
+
+            if meta.split_dispersion:
+                dispersion_coeffs = set_dispersion_coefficients_torch(temp_raw_data[0::2], maxDispOrders=dispMaxOrder, coefRange=100, dispersion_mode=meta.dispersion_mode)
+                c2,c3 = dispersion_coeffs
+                
+                if flip_coeffs:
+                    if c2 < 0:
+                        c2 = c2 * -1
+                        c3 = c3 * -1
+                        
+                meta.c2A = int(c2)
+                meta.c3A = int(c3)
+
+                dispersion_coeffs = set_dispersion_coefficients_torch(temp_raw_data[1::2], maxDispOrders=dispMaxOrder, coefRange=100, dispersion_mode=meta.dispersion_mode)
+                c2,c3 = dispersion_coeffs
+                
+                if flip_coeffs:
+                    if c2 < 0:
+                        c2 = c2 * -1
+                        c3 = c3 * -1
+                        
+                meta.c2B = int(c2)
+                meta.c3B = int(c3)
 
 
             else:
-                raw_data = np.frombuffer(byte_reader.read(data_size_bytes), dtype=np.uint16)
-                if raw_data.size != meta.height * meta.width:
-                    pass
+                dispersion_coeffs = set_dispersion_coefficients_torch(temp_raw_data, maxDispOrders=dispMaxOrder, coefRange=100, dispersion_mode=meta.dispersion_mode)
+                c2,c3 = dispersion_coeffs
+                
+                if flip_coeffs:
+                    if c2 < 0:
+                        c2 = c2 * -1
+                        c3 = c3 * -1
+                        
+                meta.c2A = int(c2)
+                meta.c3A = int(c3)
 
-                else:
-                    raw = raw_data.reshape((meta.height, meta.width)).astype(np.float32)
-                    raw = torch.tensor(raw).to(device)
 
-                    if meta.dcSubtract:
-                    # Subtract the DC signal
-                        subtracted_signal = dc_subtraction_double_sweep_torch(raw, dual_ascan=meta.dual_ascan)
-                    else:
-                        subtracted_signal = raw
 
-                    # Hamming windowing
-                    hamming_signal = subtracted_signal * hamming
-
-                    dispersion_coeffs = set_dispersion_coefficients_torch(hamming_signal, maxDispOrders=dispMaxOrder, coefRange=100, dispersion_mode=meta.dispersion_mode)
-                    c2,c3 = dispersion_coeffs
-                    
-                    if flip_coeffs:
-                        if c2 < 0:
-                            c2 = c2 * -1
-                            c3 = c3 * -1
-
-                    meta.c2A = int(c2)
-                    meta.c3A = int(c3)
-
+        #return the byte reader to the beginning of the file for main processing
         byte_reader.seek(0, 0)
         
         # Main OCT Volume process
@@ -696,13 +727,26 @@ def process_unp(unp_file_path:Path, meta: unp_meta, auto_dispersion:bool=False, 
     return oct_vol_array
 
 
-def process_unp_sine_pause(unp_file_path:Path, meta: unp_meta, include_hires_in_lowres=True, auto_dispersion:bool=False, flip_coeffs:bool=False) -> tuple[np.ndarray, np.ndarray]:
+def process_unp_sine_pause(unp_file_path:Path, meta: unp_meta, include_hires_in_lowres=True, auto_dispersion:bool=False, auto_disp_frames_num=1, flip_coeffs:bool=False) -> tuple[np.ndarray, np.ndarray]:
 
     show_info("Starting unp file processing.")
 
     if include_hires_in_lowres:
         print("Including hires frames in low res volume.")
 
+    #get the low res image indices
+    #remove pause indices from the indexing
+    start_pause_indices = meta.sine_frame_indices[0::2]
+    stop_pause_indices = meta.sine_frame_indices[1::2]
+    pause_indices = []
+    for idx in range(len(start_pause_indices)):
+        pause_indices.append(np.arange(start_pause_indices[idx], stop_pause_indices[idx]))
+
+    pause_indices = np.concatenate(pause_indices)
+    imageIndexing = np.arange(meta.depth)#start from 0
+    imageIndexing = imageIndexing[~np.isin(imageIndexing, pause_indices)]
+
+    #get the pause indices
     indices = meta.sine_frame_indices
     pause_index = indices[0::2]
 
@@ -748,90 +792,86 @@ def process_unp_sine_pause(unp_file_path:Path, meta: unp_meta, include_hires_in_
 
         dispMaxOrder = 3
 
-        #TODO 
         # auto dispersion (does not support split dispersion yet, only calculates c2 and c3 for the whole volume, global mode)
         #this is for experimental only
         if auto_dispersion:
             # move to center frame in binary file
-            ref_frame = int(meta.depth/2)
+            #get the middle frame from imageindexing, which is the low res frame index
+            ref_frame = int(len(imageIndexing)/2)
 
-            def get_start(query) -> tuple[int, bool]:
-                for start, end in zip(indices[0::2], indices[1::2]):
-                    if start <= query < end:
-                        return start, True
-                    
-                return query, False
+            temp_raw_data = []
+            for idx in range(0, auto_disp_frames_num):
+
+                byte_reader.seek(int(data_size_bytes) * imageIndexing[ref_frame + idx], 0)
+
+                raw = torch.zeros((meta.height, meta.width), dtype=torch.float32, device=device)
+
+                if meta.packed:
+                    raw_data = np.frombuffer(byte_reader.read(data_size_bytes), dtype="<u1")
+                    if raw_data.size != data_size_bytes:#this is correct, because it is still in 12bit (not unpacked yet)
+                        pass
+
+                    else:
+                        raw_data = torch.tensor(raw_data).to(device)
+                        raw = unpack12_torch(raw_data)
+                        raw = raw.reshape((meta.height, meta.width))
+
+                else:
+                    raw_data = np.frombuffer(byte_reader.read(data_size_bytes), dtype=np.uint16)
+                    if raw_data.size != meta.height * meta.width:
+                        pass
+
+                    else:
+                        raw = raw_data.reshape((meta.height, meta.width)).astype(np.float32)
+                        raw = torch.tensor(raw).to(device)
+
+                if meta.dcSubtract:
+                # Subtract the DC signal
+                    subtracted_signal = dc_subtraction_double_sweep_torch(raw,dual_ascan=meta.dual_ascan)
+                else:
+                    subtracted_signal = raw
+
+                # Hamming windowing
+                hamming_signal = subtracted_signal * hamming
+                temp_raw_data.append(hamming_signal)
+
+            temp_raw_data = torch.stack(temp_raw_data, dim=0)
+
+
+            if meta.split_dispersion:
+                dispersion_coeffs = set_dispersion_coefficients_torch(temp_raw_data[0::2], maxDispOrders=dispMaxOrder, coefRange=100, dispersion_mode=meta.dispersion_mode)
+                c2,c3 = dispersion_coeffs
                 
-            ref_frame, is_in_pause = get_start(ref_frame)
-            ref_height = meta.height
-            ref_data_size_bytes = data_size_bytes
-            ref_hamming_window = hamming
-            if is_in_pause:
-                ref_height = hires_h
-                ref_data_size_bytes = data_size_bytes * hires_ratio
-                ref_hamming_window = hamming_hires
+                if flip_coeffs:
+                    if c2 < 0:
+                        c2 = c2 * -1
+                        c3 = c3 * -1
+                        
+                meta.c2A = int(c2)
+                meta.c3A = int(c3)
 
-            byte_reader.seek(int(data_size_bytes) * ref_frame, 0)
-
-            if meta.packed:
-                raw_data = np.frombuffer(byte_reader.read(ref_data_size_bytes), dtype="<u1")
-                if raw_data.size != ref_data_size_bytes:#this is correct, because it is still in 12bit (not unpacked yet)
-                    pass
-
-                else:
-                    raw_data = torch.tensor(raw_data).to(device)
-                    raw = unpack12_torch(raw_data)
-                    raw = raw.reshape((ref_height, meta.width))
-
-                    if meta.dcSubtract:
-                    # Subtract the DC signal
-                        subtracted_signal = dc_subtraction_double_sweep_torch(raw,dual_ascan=meta.dual_ascan)
-                    else:
-                        subtracted_signal = raw
-
-                    # Hamming windowing
-                    hamming_signal = subtracted_signal * ref_hamming_window
-
-                    dispersion_coeffs = set_dispersion_coefficients_torch(hamming_signal, maxDispOrders=dispMaxOrder, coefRange=100, dispersion_mode=meta.dispersion_mode)
-                    c2,c3 = dispersion_coeffs
-                    
-                    if flip_coeffs:
-                        if c2 < 0:
-                            c2 = c2 * -1
-                            c3 = c3 * -1
-                            
-                    meta.c2A = int(c2)
-                    meta.c3A = int(c3)
-
-
+                dispersion_coeffs = set_dispersion_coefficients_torch(temp_raw_data[1::2], maxDispOrders=dispMaxOrder, coefRange=100, dispersion_mode=meta.dispersion_mode)
+                c2,c3 = dispersion_coeffs
+                
+                if flip_coeffs:
+                    if c2 < 0:
+                        c2 = c2 * -1
+                        c3 = c3 * -1
+                        
+                meta.c2B = int(c2)
+                meta.c3B = int(c3)
             else:
-                raw_data = np.frombuffer(byte_reader.read(ref_data_size_bytes), dtype=np.uint16)
-                if raw_data.size != ref_height * meta.width:
-                    pass
+                dispersion_coeffs = set_dispersion_coefficients_torch(temp_raw_data, maxDispOrders=dispMaxOrder, coefRange=100, dispersion_mode=meta.dispersion_mode)
+                c2,c3 = dispersion_coeffs
+                
+                if flip_coeffs:
+                    if c2 < 0:
+                        c2 = c2 * -1
+                        c3 = c3 * -1
+                        
+                meta.c2A = int(c2)
+                meta.c3A = int(c3)
 
-                else:
-                    raw = raw_data.reshape((ref_height, meta.width)).astype(np.float32)
-                    raw = torch.tensor(raw).to(device)
-
-                    if meta.dcSubtract:
-                    # Subtract the DC signal
-                        subtracted_signal = dc_subtraction_double_sweep_torch(raw, dual_ascan=meta.dual_ascan)
-                    else:
-                        subtracted_signal = raw
-
-                    # Hamming windowing
-                    hamming_signal = subtracted_signal * ref_hamming_window
-
-                    dispersion_coeffs = set_dispersion_coefficients_torch(hamming_signal, maxDispOrders=dispMaxOrder, coefRange=100, dispersion_mode=meta.dispersion_mode)
-                    c2,c3 = dispersion_coeffs
-                    
-                    if flip_coeffs:
-                        if c2 < 0:
-                            c2 = c2 * -1
-                            c3 = c3 * -1
-
-                    meta.c2A = int(c2)
-                    meta.c3A = int(c3)
 
         ################
 
@@ -879,9 +919,6 @@ def process_unp_sine_pause(unp_file_path:Path, meta: unp_meta, include_hires_in_
                     else:
                         dispCoeffsA = [meta.c2A, meta.c3A]
                         img_disp_comp = comp_dis_phase_torch(hamming_signal, dispMaxOrder, dispCoeffsA, mode=meta.dispersion_mode)
-                        # dispCoeffsB = [-1.0*meta.c2A, -1.0*meta.c3A]
-                        # img_disp_comp[0::2] = comp_dis_phase_torch(hamming_signal[0::2], dispMaxOrder, dispCoeffsA, mode=meta.dispersion_mode)
-                        # img_disp_comp[1::2] = comp_dis_phase_torch(hamming_signal[1::2], dispMaxOrder, dispCoeffsB, mode=meta.dispersion_mode)
 
 
                     # Fourier Transform
@@ -892,11 +929,8 @@ def process_unp_sine_pause(unp_file_path:Path, meta: unp_meta, include_hires_in_
 
                         img_disp_comp_split[0::4, :] = img_disp_comp[0::2, :half_point]
                         img_disp_comp_split[1::4, :] = img_disp_comp[0::2, half_point:]
-
                         img_disp_comp_split[3::4, :] = img_disp_comp[1::2, half_point:]
-                        # img_disp_comp_split[2::4, :] = torch.flip(img_disp_comp_split[2::4, :], dims=[1])
                         img_disp_comp_split[2::4, :] = img_disp_comp[1::2, :half_point]
-                        # img_disp_comp_split[3::4, :] = torch.flip(img_disp_comp_split[3::4, :], dims=[1])
 
                         fft_signal = torch.fft.ifft(img_disp_comp_split, dim=-1)
 
@@ -1005,6 +1039,7 @@ def process_unp_sine_pause(unp_file_path:Path, meta: unp_meta, include_hires_in_
         oct_vol_array[1::2, :, :] = torch.flip(oct_vol_array[1::2, :, :], dims=[1])
         oct_vol_array_hires[1::2, :, :] = torch.flip(oct_vol_array_hires[1::2, :, :], dims=[1])
 
+    #flip first then permute
     oct_vol_array = oct_vol_array.permute(0,2,1)
     oct_vol_array_hires = oct_vol_array_hires.permute(0,2,1)
 

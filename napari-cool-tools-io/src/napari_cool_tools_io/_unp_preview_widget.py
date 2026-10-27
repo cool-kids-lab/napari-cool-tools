@@ -25,6 +25,8 @@ class Unp_Preview_Widget(QDialog, Ui_Dialog):
         self.hiResInLoRescheckBox.setEnabled(False)
         self.hiResInLoRescheckBox.hide()
 
+        self.maxIntensitySpinBox.setMaximum(100000000)
+
         self.OCTACheckBox.setEnabled(False)
         self.OCTAComboBox.setEnabled(False)
         self.structureCheckBox.setEnabled(False)
@@ -254,16 +256,18 @@ class Unp_Preview_Widget(QDialog, Ui_Dialog):
         self.imageIndexing = np.arange(meta.depth)#start from 0
 
         if meta.bmscan > 1:
+            print("OCTA Scanning Detected. Enabling OCTA Options.")
             self.OCTACheckBox.show()
             self.OCTAComboBox.show()
             self.structureCheckBox.show()
             self.OCTACheckBox.setEnabled(True)
 
-            if meta.vista > 1:
+            if meta.vista > 1:#so far we don't have sine pause with OCTA
                 self.imageIndexing = reshuffle_vista_indices(self.imageIndexing, meta.vista, meta.bmscan)
 
         #TODO Hande the sine puase scanning properly
         if meta.pattern == "Sine_Pause":
+            print("Sine Pause Scanning Detected. Removing pause frames from the indexing.")
             #remove pause indices from the indexing
             start_pause_indices = meta.sine_frame_indices[0::2]
             stop_pause_indices = meta.sine_frame_indices[1::2]
@@ -313,7 +317,7 @@ class Unp_Preview_Widget(QDialog, Ui_Dialog):
 
         temp_raw_data = torch.stack(temp_raw_data, dim=0)
 
-        print(f'temp_raw_data.shape: {temp_raw_data.shape}')
+        # print(f'temp_raw_data.shape: {temp_raw_data.shape}')
 
         maxDispOrders = 3
         coefRange = self.autoDispRangeSpinBox.value()
@@ -325,7 +329,7 @@ class Unp_Preview_Widget(QDialog, Ui_Dialog):
             for idx_CounterDispCoef in tqdm(
                 range(0, len(arrCountDispCoeffA)), desc="Calculating Dispersion Coefficients A"
             ):
-                arrDispCoeffRange = np.arange(-1 * coefRange, coefRange + 1, 1)
+                arrDispCoeffRange = np.arange(-1*coefRange, coefRange + 1, 1)
                 arrCost = np.zeros((arrDispCoeffRange.shape[0]))
 
                 for k in tqdm(range(0, len(arrDispCoeffRange)), desc="Calculating Costs A"):
@@ -335,6 +339,8 @@ class Unp_Preview_Widget(QDialog, Ui_Dialog):
 
                 argMinCost = arrCost.argmax()
                 arrCountDispCoeffA[idx_CounterDispCoef] = arrDispCoeffRange[argMinCost]
+                
+                # break
 
             arrCountDispCoeffA = arrCountDispCoeffA
 
@@ -347,7 +353,7 @@ class Unp_Preview_Widget(QDialog, Ui_Dialog):
             for idx_CounterDispCoef in tqdm(
                 range(0, len(arrCountDispCoeffB)), desc="Calculating Dispersion Coefficients B"
             ):
-                arrDispCoeffRange = np.arange(-1 * coefRange, coefRange + 1, 1)
+                arrDispCoeffRange = np.arange(-1*coefRange, coefRange + 1, 1)
                 arrCost = np.zeros((arrDispCoeffRange.shape[0]))
 
                 for k in tqdm(range(0, len(arrDispCoeffRange)), desc="Calculating Costs B"):
@@ -357,6 +363,8 @@ class Unp_Preview_Widget(QDialog, Ui_Dialog):
 
                 argMinCost = arrCost.argmax()
                 arrCountDispCoeffB[idx_CounterDispCoef] = arrDispCoeffRange[argMinCost]
+
+                # break
 
             arrCountDispCoeffB = arrCountDispCoeffB
 
@@ -370,7 +378,7 @@ class Unp_Preview_Widget(QDialog, Ui_Dialog):
             for idx_CounterDispCoef in tqdm(
                 range(0, len(arrCountDispCoeff)), desc="Calculating Dispersion Coefficients"
             ):
-                arrDispCoeffRange = np.arange(-1 * coefRange, coefRange + 1, 1)
+                arrDispCoeffRange = np.arange(-1*coefRange, coefRange + 1, 1)
                 arrCost = np.zeros((arrDispCoeffRange.shape[0]))
 
                 for k in tqdm(range(0, len(arrDispCoeffRange)), desc="Calculating Costs"):
@@ -379,6 +387,8 @@ class Unp_Preview_Widget(QDialog, Ui_Dialog):
 
                 argMinCost = arrCost.argmax()
                 arrCountDispCoeff[idx_CounterDispCoef] = arrDispCoeffRange[argMinCost]
+
+                # break
 
             arrCountDispCoeff = arrCountDispCoeff
 
@@ -390,10 +400,6 @@ class Unp_Preview_Widget(QDialog, Ui_Dialog):
 
         temp_frames = []
 
-        
-        current_frame_num = self.frameNumberSpinBox.value()
-        cframe = int(np.floor((current_frame_num)/(self.meta.bmscan)))
-
         for idx in range(0, len(raw_data_list)):
             data_disp_comp = comp_dis_phase_torch(raw_data_list[idx], dispMaxOrder, dispCoeffs, mode=dispersion_mode)
 
@@ -403,29 +409,15 @@ class Unp_Preview_Widget(QDialog, Ui_Dialog):
             # Avoid edges
             temp_frame = toct[:, int(data_disp_comp.shape[1] / 2) + 50 : -50] #take the negative part
 
-            #determined double side
-            if self.doubleSideCheckBox.isChecked():
-                if (cframe % 2):
-                    temp_frame = torch.flip(temp_frame, dims=[0])
 
             temp_frames.append(temp_frame)
 
         temp_frames = torch.stack(temp_frames, dim=0)
 
-        # #determined double side
-        # if self.doubleSideCheckBox.isChecked():
-        #     current_frame_num = self.frameNumberSpinBox.value()
-        #     cframe = int(np.floor((current_frame_num)/(self.meta.bmscan)))
-        #     if (cframe % 2):
-        #         temp_frames[1::2] = torch.flip(temp_frames[1::2], dims=[1])
-
-        # if self.doubleSideCheckBox.isChecked():
-        #     temp_frames[1::2] = torch.flip(temp_frames[1::2], dims=[1])
-
-        mean_frame = torch.mean(temp_frames, dim=0)**2
+        temp_frames = temp_frames**2
 
         # Normalize
-        norm_oct = mean_frame / torch.sum(mean_frame)
+        norm_oct = temp_frames / torch.sum(temp_frames, dim=None, keepdim=False)
         
         # Shannon entropy
         eps = 1e-12#this is to avoid nan
