@@ -298,17 +298,24 @@ def optical_flow_registration(img: np.ndarray, img2: np.ndarray, row_coords: np.
     return flow_warp
 
 
-def phase_correlation_registration(ref: np.ndarray, moving: np.ndarray, row_coords: np.ndarray, col_coords: np.ndarray) -> np.ndarray:
+def phase_correlation_registration(
+    ref: np.ndarray,
+    moving: np.ndarray,
+    row_coords: np.ndarray,
+    col_coords: np.ndarray,
+) -> tuple[np.ndarray, float]:
 
     #Calculate the translation using phase cross-correlation
     detected_shift, _, _ = phase_cross_correlation(
         ref, 
-        moving
+        moving, upsample_factor=1
     )
 
     corrected_image = ndimage_shift(moving, detected_shift, mode='constant', cval=0)
 
-    return corrected_image
+    ncc = np.sum(ref * corrected_image) / np.sqrt(np.sum(ref**2) * np.sum(corrected_image**2))
+
+    return corrected_image, ncc
 
 
 

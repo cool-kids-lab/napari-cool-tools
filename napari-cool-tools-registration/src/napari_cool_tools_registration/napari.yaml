@@ -26,6 +26,9 @@ contributions:
     - id: napari-cool-tools-registration.m_scan_registration
       title: MScan registration
       python_name: napari_cool_tools_registration._registration_tools:m_scan_registration
+    # - id: napari-cool-tools-registration.b_scan_registration
+    #   title: BScan registration
+    #   python_name: napari_cool_tools_registration._registration_tools:b_scan_registration
     - id: napari-cool-tools-registration.enface_registration
       title: Enface registration
       python_name: napari_cool_tools_registration._enfaces_registration:enface_registration_plugin
@@ -59,6 +62,9 @@ contributions:
     - command: napari-cool-tools-registration.m_scan_registration
       display_name: MScan registration
       autogenerate: true
+    # - command: napari-cool-tools-registration.b_scan_registration
+    #   display_name: BScan registration
+    #   autogenerate: true
     - command: napari-cool-tools-registration.enface_registration
       display_name: Enface registration
       autogenerate: false

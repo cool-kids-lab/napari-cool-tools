@@ -81,6 +81,8 @@ def batch_proc_unps(
             print(f"Warning: Expected hires_d to be 6, but got {hires_d}. Skip processing.")
             continue
 
+        meta.windowType = 1  # Set the window type to 'hann' for processing
+
         #read unp file
         low_res, high_res = process_unp_sine_pause(Path(unp_file), meta, include_hires_in_lowres=False,auto_dispersion=True)
 
@@ -146,11 +148,11 @@ def batch_proc_unps(
         for i in range(len(pause_index)):#5
 
             high_res_reg[i*hires_d+1] = high_res[i*hires_d+1].copy()#the second frame is the reference frame
-            high_res_reg[i*hires_d] = results[i*(hires_d-1)] #results size is 25 (every 5)
+            high_res_reg[i*hires_d] = results[i*(hires_d-1)][0] #results size is 25 (every 5)
 
             for j in range(hires_d-2):#4
                 idx = i*(hires_d-1) + j
-                high_res_reg[i*hires_d+2+j] = results[idx+1]
+                high_res_reg[i*hires_d+2+j] = results[idx+1][0]
 
 
         # #average the registered high res frames for every 5 frame

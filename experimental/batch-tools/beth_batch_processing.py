@@ -29,7 +29,7 @@ from tqdm import tqdm
 
 
 @magicgui(
-    fold_dir={"label": "Fold Directory", "mode": "d"},
+    input_dir={"label": "Input Directory", "mode": "d"},
     output_dir={"label": "Output Directory", "mode": "d"},
     call_button="Generate Training Folds",
 )

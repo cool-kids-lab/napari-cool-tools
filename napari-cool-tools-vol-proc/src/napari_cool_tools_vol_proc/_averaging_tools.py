@@ -4,7 +4,7 @@ This module contains code for averaging 2D slices
 
 from napari.layers import Image, Layer
 from napari.qt.threading import thread_worker
-from napari.utils.notifications import show_info
+from napari.utils.notifications import show_error, show_info
 from napari_cool_tools_io import viewer
 from napari_cool_tools_registration.__init__ import RegistrationMode
 from napari_cool_tools_oct_preproc.__init__ import OCTACalc
@@ -14,7 +14,9 @@ from napari_cool_tools_vol_proc._averaging_tools_funcs import (
     average_bscans,
     average_per_bscan,
     average_per_bscan_pt,
+    lateral_motion_stabilization,
 )
+
 
 
 def average_bscans_plugin(vol: Image, scans_per_avg: int = 3):
@@ -68,6 +70,7 @@ def average_per_bscan_plugin(
     sigma_fast: float = 0.0,
     sigma_axial: float = 0.0,
     enable_axial_filter: bool = True,
+    diffusion_filter: bool = False,
 ):
     """Function averaging every scans_per_avg images/B-scans centered around each image/b-scan.
     Args:
@@ -93,7 +96,8 @@ def average_per_bscan_plugin(
         sigma_slow=sigma_slow,
         sigma_fast=sigma_fast,
         sigma_axial=sigma_axial,
-        enable_axial_filter=enable_axial_filter
+        enable_axial_filter=enable_axial_filter,
+        diffusion_filter=diffusion_filter
     )
     
 
@@ -113,7 +117,7 @@ def average_per_bscan_thread(
     sigma_fast: float = 0.0,
     sigma_axial: float = 0.0,
     enable_axial_filter: bool = True,
-
+    diffusion_filter: bool = False
 ):
     """Function averaging every scans_per_avg images/B-scans centered around each image/b-scan.
     Args:
@@ -144,7 +148,8 @@ def average_per_bscan_thread(
         sigma_slow=sigma_slow,
         sigma_fast=sigma_fast,
         sigma_axial=sigma_axial,
-        enable_axial_filter=enable_axial_filter
+        enable_axial_filter=enable_axial_filter,
+        diffusion_filter=diffusion_filter
     )
 
     show_info("Sliding Window B-scan average thread has completed")
@@ -159,3 +164,40 @@ def average_per_bscan_thread(
         yield octa_layer
 
     
+
+def lateral_motion_stabilization_plugin(vol: Image, registration_mode: RegistrationMode = RegistrationMode.Phase_Correlation):
+    """Function to stabilize lateral motion in a volumetric image stack.
+    Args:
+        vol (Image): vol representing volumetric or image stack data
+        registration_mode (RegistrationMode): The mode of registration to use
+    """
+    lateral_motion_stabilization_thread(vol=vol, registration_mode=registration_mode)
+
+    return
+
+
+@thread_worker(connect={
+    "started": lambda: show_info("Lateral Motion Stabilization thread has started"),
+    "returned": viewer.add_layer,
+    "finished": lambda: show_info("Lateral Motion Stabilization thread has completed"),
+    "errored": lambda e: show_error(f"Lateral Motion Stabilization failed: {e}"),
+})
+def lateral_motion_stabilization_thread(vol: Image, registration_mode: RegistrationMode = RegistrationMode.Phase_Correlation) -> Layer:
+    """Function to stabilize lateral motion in a volumetric image stack.
+    Args:
+        vol (Image): vol representing volumetric or image stack data
+        registration_mode (RegistrationMode): The mode of registration to use
+    Returns:
+        Layer: The stabilized volume as a napari layer
+    """
+    
+    name = f"{vol.name}_stabilized"
+    add_kwargs = {"name": name}
+    layer_type = "image"
+    
+    # stabilized_data = vol.data.copy()  # Placeholder for actual stabilization implementation
+    stabilized_data = lateral_motion_stabilization(vol.data, registration_mode=registration_mode)
+
+    layer = Layer.create(stabilized_data, add_kwargs, layer_type)
+
+    return layer

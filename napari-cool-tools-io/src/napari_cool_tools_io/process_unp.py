@@ -643,6 +643,8 @@ def process_unp(unp_file_path:Path, meta: unp_meta, auto_dispersion:bool=False, 
 
                 img_disp_comp_split[0::4, :] = img_disp_comp[0::2, :half_point]
                 img_disp_comp_split[1::4, :] = img_disp_comp[0::2, half_point:]
+
+                #only works on dual Ascans, otherwise it will be wrong
                 img_disp_comp_split[3::4, :] = img_disp_comp[1::2, half_point:]
                 img_disp_comp_split[2::4, :] = img_disp_comp[1::2, :half_point]
 
@@ -726,12 +728,21 @@ def process_unp_sine_pause(unp_file_path:Path, meta: unp_meta, include_hires_in_
         data_size_bytes = 2 * meta.width * meta.height
 
     if meta.full_range:
-        oct_vol_array = torch.zeros((low_res_depth, meta.height, meta.width), dtype=torch.float32).to(device)
-        oct_vol_array_hires = torch.zeros((hires_d*len(pause_index), hires_h, meta.width), dtype=torch.float32).to(device)
+        if meta.split_spectrum:
+            oct_vol_array = torch.zeros((low_res_depth, meta.height*2, int(meta.width/2)), dtype=torch.float32).to(device)
+            oct_vol_array_hires = torch.zeros((hires_d*len(pause_index), hires_h*2, int(meta.width/2)), dtype=torch.float32).to(device)
+            
+        else:
+            oct_vol_array = torch.zeros((low_res_depth, meta.height, meta.width), dtype=torch.float32).to(device)
+            oct_vol_array_hires = torch.zeros((hires_d*len(pause_index), hires_h, meta.width), dtype=torch.float32).to(device)
 
     else:
-        oct_vol_array = torch.zeros((low_res_depth, meta.height, int(meta.width/2)), dtype=torch.float32).to(device)
-        oct_vol_array_hires = torch.zeros((hires_d*len(pause_index), hires_h, int(meta.width/2)), dtype=torch.float32).to(device)
+        if meta.split_spectrum:
+            oct_vol_array = torch.zeros((low_res_depth, meta.height*2, int(meta.width/4)), dtype=torch.float32).to(device)
+            oct_vol_array_hires = torch.zeros((hires_d*len(pause_index), hires_h*2, int(meta.width/4)), dtype=torch.float32).to(device)
+        else:
+            oct_vol_array = torch.zeros((low_res_depth, meta.height, int(meta.width/2)), dtype=torch.float32).to(device)
+            oct_vol_array_hires = torch.zeros((hires_d*len(pause_index), hires_h, int(meta.width/2)), dtype=torch.float32).to(device)
 
     # open file
     with open(unp_file_path, "rb", buffering=0) as byte_reader:
@@ -893,6 +904,10 @@ def process_unp_sine_pause(unp_file_path:Path, meta: unp_meta, include_hires_in_
                         img_disp_comp_split[0::4, :] = img_disp_comp[0::2, :half_point]
                         img_disp_comp_split[1::4, :] = img_disp_comp[0::2, half_point:]
 
+<<<<<<< Updated upstream
+=======
+                        #only works on dual Ascans, otherwise it will be wrong
+>>>>>>> Stashed changes
                         img_disp_comp_split[3::4, :] = img_disp_comp[1::2, half_point:]
                         # img_disp_comp_split[2::4, :] = torch.flip(img_disp_comp_split[2::4, :], dims=[1])
                         img_disp_comp_split[2::4, :] = img_disp_comp[1::2, :half_point]
@@ -992,11 +1007,15 @@ def process_unp_sine_pause(unp_file_path:Path, meta: unp_meta, include_hires_in_
         idx2 = idx1 + hires_d
         # take a cloned block of 6 high-resolution b-scans and flatten (concatenate) along the first axis
         hires_block = oct_vol_array_hires[idx1:idx2].clone()
-        hires_bscan = hires_block.reshape(-1, hires_block.shape[2])
+        hires_bscan = hires_block.reshape(-1, hires_block.shape[2])        
 
-        # roll and reshape back to (hires_d, hires_h, width) using torch
-        hires_bscan = torch.roll(hires_bscan, shifts=(delay, 0), dims=(0, 1))
-        hires_bscan = hires_bscan.reshape((hires_d, hires_h, hires_block.shape[2]))
+        if meta.split_spectrum:
+            hires_bscan = torch.roll(hires_bscan, shifts=(delay*2, 0), dims=(0, 1))
+            hires_bscan = hires_bscan.reshape((hires_d, hires_h*2, hires_block.shape[2]))
+        else:
+            hires_bscan = torch.roll(hires_bscan, shifts=(delay, 0), dims=(0, 1))
+            hires_bscan = hires_bscan.reshape((hires_d, hires_h, hires_block.shape[2]))
+
         oct_vol_array_hires[idx1:idx2] = hires_bscan
 
     #double side the low-res volume

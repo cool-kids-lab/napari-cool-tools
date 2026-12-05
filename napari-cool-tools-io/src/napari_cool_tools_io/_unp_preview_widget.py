@@ -138,6 +138,7 @@ class Unp_Preview_Widget(QDialog, Ui_Dialog):
                 img_disp_comp_split[0::4, :] = img_disp_comp[0::2, :half_point]
                 img_disp_comp_split[1::4, :] = img_disp_comp[0::2, half_point:]
 
+                #only works on dual Ascans, otherwise it will be wrong
                 img_disp_comp_split[3::4, :] = img_disp_comp[1::2, half_point:]
                 img_disp_comp_split[2::4, :] = img_disp_comp[1::2, :half_point]
 

@@ -19,6 +19,7 @@ from skimage.transform import warp
 from scipy.ndimage import shift as ndimage_shift
 import cv2
 from napari_cool_tools_oct_preproc._oct_preproc_func import apply_spatial_axial_averaging, generate_octa
+from napari_cool_tools_vol_proc.speckle_reduction_tools import speckle_reduction_function
 
 
 class Implementation(Enum):
@@ -331,6 +332,7 @@ def average_per_bscan_pt(
     sigma_fast: float = 0.0,
     sigma_axial: float = 0.0,
     enable_axial_filter: bool = True,
+    diffusion_filter: bool = False
 ) -> tuple[np.ndarray, np.ndarray | None]:
 
 
@@ -375,6 +377,54 @@ def average_per_bscan_pt(
                     detected_shift, _, _ = phase_cross_correlation(target_image, moving_image, upsample_factor=10)
 
                     corrected_image = ndimage_shift(moving_image, detected_shift, mode='constant', cval=0)
+
+                    moving_images[j] = corrected_image
+
+                #copy back the registered images into the buffer_vol
+                buffer_vol[:target_idx] = moving_images[:target_idx]
+                buffer_vol[target_idx + 1:] = moving_images[target_idx:]
+
+            elif registration_mode == RegistrationMode.Phase_Correlation_Axial:
+                print(f"Performing registration for buffer centered at index {i} with target index {buffer} using {registration_mode.value}")
+
+                #always use the middle image as reference for registration
+                target_idx = buffer
+                target_image = buffer_vol[target_idx]
+                moving_images = np.concatenate([buffer_vol[:target_idx], buffer_vol[target_idx + 1:]], axis=0)
+
+                for j in range(moving_images.shape[0]):
+                    moving_image = moving_images[j]
+                    #Calculate the translation using phase cross-correlation
+                    detected_shift, _, _ = phase_cross_correlation(target_image, moving_image, upsample_factor=10)
+
+                    # B-scan layout is (fast/lateral, axial): keep only the lateral shift (axis 0),
+                    # zero out the axial shift (axis 1)
+                    lateral_shift = (detected_shift[0], 0.0)
+                    corrected_image = ndimage_shift(moving_image, lateral_shift, mode='constant', cval=0)
+
+                    moving_images[j] = corrected_image
+
+                #copy back the registered images into the buffer_vol
+                buffer_vol[:target_idx] = moving_images[:target_idx]
+                buffer_vol[target_idx + 1:] = moving_images[target_idx:]
+
+            elif registration_mode == RegistrationMode.Phase_Correlation_Lateral:
+                print(f"Performing registration for buffer centered at index {i} with target index {buffer} using {registration_mode.value}")
+
+                #always use the middle image as reference for registration
+                target_idx = buffer
+                target_image = buffer_vol[target_idx]
+                moving_images = np.concatenate([buffer_vol[:target_idx], buffer_vol[target_idx + 1:]], axis=0)
+
+                for j in range(moving_images.shape[0]):
+                    moving_image = moving_images[j]
+                    #Calculate the translation using phase cross-correlation
+                    detected_shift, _, _ = phase_cross_correlation(target_image, moving_image, upsample_factor=10)
+
+                    # B-scan layout is (fast/lateral, axial): keep only the axial shift (axis 1),
+                    # zero out the lateral shift (axis 0)
+                    axial_shift = (0.0, detected_shift[1])
+                    corrected_image = ndimage_shift(moving_image, axial_shift, mode='constant', cval=0)
 
                     moving_images[j] = corrected_image
 
@@ -451,26 +501,76 @@ def average_per_bscan_pt(
             else:
                 raise ValueError(f"Unsupported registration mode: {registration_mode}")
 
-        if kernel_averaging:
-            print(f"Performing kernel averaging for buffer centered at index {i} with window sizes (slow: {slow_window}, fast: {fast_window}, axial: {axial_window})")
-            # buffer_vol = kernel_average_pt(buffer_vol, slow_window=slow_window, fast_window=fast_window, axial_window=axial_window)
+        # if kernel_averaging:
+        #     print(f"Performing kernel averaging for buffer centered at index {i} with window sizes (slow: {slow_window}, fast: {fast_window}, axial: {axial_window})")
+        #     # buffer_vol = kernel_average_pt(buffer_vol, slow_window=slow_window, fast_window=fast_window, axial_window=axial_window)
 
-            buffer_vol = apply_spatial_axial_averaging(buffer_vol, slow_window=slow_window, fast_window=fast_window, axial_window=axial_window, 
-                                                       sigma_slow=sigma_slow, sigma_fast=sigma_fast, sigma_axial=sigma_axial, enable_axial_filter=enable_axial_filter,
-                                                       return_as_numpy=True)
+        #     buffer_vol = apply_spatial_axial_averaging(buffer_vol, slow_window=slow_window, fast_window=fast_window, axial_window=axial_window, 
+        #                                                sigma_slow=sigma_slow, sigma_fast=sigma_fast, sigma_axial=sigma_axial, enable_axial_filter=enable_axial_filter,
+        #                                                return_as_numpy=True)
 
 
-            #don't do mean. take the middle slice of the kernel averaged volume as the output for this index
-            mid_idx = buffer_vol.shape[0] // 2
-            avg_out[i] = buffer_vol[mid_idx]
-        else:
-            print(f"Skipping kernel averaging for buffer centered at index {i}")
-            avg_out[i] = buffer_vol.mean(axis=0)
+        #     #don't do mean. take the middle slice of the kernel averaged volume as the output for this index
+        #     mid_idx = buffer_vol.shape[0] // 2
+        #     avg_out[i] = buffer_vol[mid_idx]
+        # else:
+        print(f"Skipping kernel averaging for buffer centered at index {i}")
+        avg_out[i] = buffer_vol.mean(axis=0)
 
         if OCTA:
             print(f"Generating OCTA for buffer centered at index {i} using {octa_mode.value}")
             octa_out[i] = generate_octa(buffer_vol, mscans=len(buffer_vol),calc=octa_mode)
 
+
+    
+    if kernel_averaging:
+        print(f"Performing kernel averaging with window sizes (slow: {slow_window}, fast: {fast_window}, axial: {axial_window})")
+        # buffer_vol = kernel_average_pt(buffer_vol, slow_window=slow_window, fast_window=fast_window, axial_window=axial_window)
+
+        buffer_vol = apply_spatial_axial_averaging(avg_out, slow_window=slow_window, fast_window=fast_window, axial_window=axial_window, 
+                                                    sigma_slow=sigma_slow, sigma_fast=sigma_fast, sigma_axial=sigma_axial, enable_axial_filter=enable_axial_filter,
+                                                    return_as_numpy=True)
+        avg_out = buffer_vol
+
+    if diffusion_filter:
+        print(f"Performing diffusion filtering on the averaged volume")
+        avg_out = speckle_reduction_function(avg_out)
+
     return avg_out , octa_out
 
 
+
+
+def lateral_motion_stabilization(vol: np.ndarray, registration_mode: RegistrationMode = RegistrationMode.Phase_Correlation):
+    """Function to stabilize lateral motion in a volumetric image stack.
+    Args:
+        vol (Image): vol representing volumetric or image stack data
+        registration_mode (RegistrationMode): The mode of registration to use
+    """
+
+    shifts = []
+
+    shifts.append((00.0, 0.0))  # No shift for the first image
+
+    for i in tqdm(range(1, vol.shape[0]), desc="Estimating lateral shifts"):
+        target_image = vol[i - 1]
+        moving_image = vol[i]
+
+        detected_shift, _, _ = phase_cross_correlation(target_image, moving_image, upsample_factor=10)
+        lateral_shift = (0.0, detected_shift[1])  # Keep only the lateral shift
+        shifts.append(lateral_shift)
+
+
+    #curve fit the shifts to a polynomial to smooth out the motion
+    shifts = np.array(shifts)
+    z = np.polyfit(np.arange(len(shifts)), shifts[:, 0], 2)
+    p = np.poly1d(z)
+    smoothed_shifts = p(np.arange(len(shifts)))
+
+    #apply the smoothed shifts to the volume
+    stabilized_data = np.zeros_like(vol)
+
+    for i in tqdm(range(vol.shape[0]), desc="Applying smoothed shifts"):
+        stabilized_data[i] = ndimage_shift(vol[i], (smoothed_shifts[i], 0.0), mode='nearest')#, cval=0)
+
+    return stabilized_data

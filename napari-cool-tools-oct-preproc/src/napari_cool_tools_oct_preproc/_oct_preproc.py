@@ -1,4 +1,6 @@
+from typing import Literal
 from napari_cool_tools_oct_preproc._oct_preproc_func import auto_contrast, auto_contrast_split
+from napari_cool_tools_oct_preproc._oct_preproc_func import apply_spatial_axial_averaging, reclaim_system_memory
 from napari_cool_tools_oct_preproc._oct_preproc_func import auto_contrast_split_quad, desine, generate_octa
 import torch
 from napari_cool_tools_io import viewer, device
@@ -453,3 +455,72 @@ def generate_octa_thread(
     yield out_layer
 
     show_info("OCTA processing thread completed")
+
+
+def generate_axial_averaging_plugin(
+    img: Image,
+    slow_window: int = 3,
+    fast_window: int = 3,
+    axial_window: int = 3,
+    sigma_slow: float = 0.6,
+    sigma_fast: float = 0.6,
+    sigma_axial: float = 0.6,
+    enable_axial_filter: bool = True,
+    device_override: Literal["cpu","cuda"] = "cuda",
+    # return_as_numpy: bool = True,
+):
+    """"""
+    generate_axial_averaging_thread(
+        img=img,
+        slow_window=slow_window,
+        fast_window=fast_window,
+        axial_window=axial_window,
+        sigma_slow=sigma_slow,
+        sigma_fast=sigma_fast,
+        sigma_axial=sigma_axial,
+        enable_axial_filter=enable_axial_filter,
+        device_override=device_override,
+        return_as_numpy=True,
+    )
+    
+    return
+
+
+# # # # @thread_worker(connect={"yielded": viewer.add_layer})
+@thread_worker(connect={"yielded": viewer.add_layer})
+def generate_axial_averaging_thread(
+    img: Image,
+    slow_window: int = 3,
+    fast_window: int = 3,
+    axial_window: int = 3,
+    sigma_slow: float = 0.6,
+    sigma_fast: float = 0.6,
+    sigma_axial: float = 0.6,
+    enable_axial_filter: bool = True,
+    device_override: Literal["cpu","cuda"] = "cuda",
+    return_as_numpy: bool = True,
+):
+    """"""
+
+    show_info("Spatial Axial Averaging kernel processing thread started")
+
+    name = f"{img.name}_3D_avg"
+    layer_type = "image"
+    add_kwargs = {"name": name}
+    out_data = apply_spatial_axial_averaging(
+        volume=img.data,
+        slow_window=slow_window,
+        fast_window=fast_window,
+        axial_window=axial_window,
+        sigma_slow=sigma_slow,
+        sigma_fast=sigma_fast,
+        sigma_axial=sigma_axial,
+        enable_axial_filter=enable_axial_filter,
+        device_override=device_override,
+        return_as_numpy=return_as_numpy,
+    )
+    reclaim_system_memory()
+    out_layer = Layer.create(out_data, add_kwargs, layer_type)
+    yield out_layer
+
+    show_info("Spatial Axial Averaging kernel processing thread completed")

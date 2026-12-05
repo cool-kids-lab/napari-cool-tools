@@ -84,7 +84,7 @@ def unwarp_polynomial_offset_torch(
     """
     Shifts rows (depth axis) by a constant offset derived from c0, via grid_sample.
     """
-    img = frameData
+    img = frameData.clone()
     dtype, device = img.dtype, img.device
 
     H, W = img.shape
@@ -106,7 +106,7 @@ def unwarp_polynomial_offset_torch(
     out = F.grid_sample(
         img_bchw, grid,
         mode=mode,
-        padding_mode="border",
+        padding_mode="zeros",
         align_corners=True
     )
     result = out[0, 0]  # (H, W)
@@ -122,7 +122,7 @@ def unwarp_polynomial_linear_torch(
     """
     Applies a linear (depth) scaling derived from c1, via grid_sample.
     """
-    img = frameData
+    img = frameData.clone()
     dtype, device = img.dtype, img.device
 
     H, W = img.shape
@@ -147,7 +147,7 @@ def unwarp_polynomial_linear_torch(
     out = F.grid_sample(
         img_bchw, grid,
         mode=mode,
-        padding_mode="border",
+        padding_mode="zeros",
         align_corners=True
     )
     result = out[0, 0]  # (H, W)
@@ -165,7 +165,7 @@ def unwarp_polynomial_unified_torch(
     Applies the nonlinear (quadratic + cubic, c2 and c3) portion of the warp via grid_sample.
     Warps rows (y); columns (x) are identity.
     """
-    img = frameData
+    img = frameData.clone()
     dtype, device = img.dtype, img.device
 
     H, W = img.shape
@@ -173,7 +173,7 @@ def unwarp_polynomial_unified_torch(
     y_input = torch.linspace(0.0, 1.0, H, device=device, dtype=dtype)
     # polynomial
     y_warp = (y_input
-              + (coeffs[2] * scales[2]) * y_input * y_input.abs()
+              + (coeffs[2] * scales[2]) * y_input * y_input
               + (coeffs[3] * scales[3]) * (y_input ** 3))
 
     # normalize back to [0..1] and map to pixel index [0..H-1]
@@ -194,7 +194,7 @@ def unwarp_polynomial_unified_torch(
     out = F.grid_sample(
         img_bchw, grid,
         mode=mode,
-        padding_mode="border",
+        padding_mode="zeros",
         align_corners=True
     )
     result = out[0, 0]  # (H, W)
@@ -239,6 +239,7 @@ def auto_bidirectional_ascan_registration(
     reference_frame_index: int = 0, # the index of the reference frame in the volume to be registered against
     bmscan: int = 1, # whether the volume is a B-M scan (True) or a B-scan (False)
     init_coeffs: list[float] = [0.0, 0.0, 0.0, 0.0], # initial coefficients for the polynomial unwarp must be size of 4
+    scales: list[float] = [0.1, 0.1, 0.001, 0.001], # scales for the polynomial unwarp must be size of 4
     ranges: int = 20,
     step_size: float = 1.0,
     search_c0: bool = False,
@@ -277,10 +278,6 @@ def auto_bidirectional_ascan_registration(
     bscan1 = volume[idx1, :, :]
     bscan2 = volume[idx2, :, :]
 
-    if inverse:
-        bscan1 = bscan1[::-1, :]
-        bscan2 = bscan2[::-1, :]
-
     if isinstance(volume, np.ndarray):
         image1 = torch.from_numpy(bscan1.copy()).to(device=napari_cool_tools_io.device)
         image2 = torch.from_numpy(bscan2.copy()).to(device=napari_cool_tools_io.device)
@@ -304,29 +301,23 @@ def auto_bidirectional_ascan_registration(
     # search grid for each coefficient. Any coefficient not marked for search stays
     # fixed at its initial value.
     if search_c0:
-        c0_range = np.arange(-ranges, ranges, 1, dtype=np.float32) + init_coeffs[0]
+        c0_range = np.arange(-ranges, ranges, 1, dtype=np.float32) * step_size + init_coeffs[0]
 
     if search_c1:
-        c1_range = np.arange(-ranges, ranges, 1, dtype=np.float32) + init_coeffs[1]
+        c1_range = np.arange(-ranges, ranges, 1, dtype=np.float32) * step_size + init_coeffs[1]
 
     if search_c2:
-        c2_range = np.arange(-ranges, ranges, 1, dtype=np.float32) + init_coeffs[2]
+        c2_range = np.arange(-ranges, ranges, 1, dtype=np.float32) * step_size + init_coeffs[2]
 
     if search_c3:
-        c3_range = np.arange(-ranges, ranges, 1, dtype=np.float32) + init_coeffs[3]
+        c3_range = np.arange(-ranges, ranges, 1, dtype=np.float32) * step_size + init_coeffs[3]
 
     total_iterations = len(c0_range) * len(c1_range) * len(c2_range) * len(c3_range)
 
     best_coeffs = torch.as_tensor(init_coeffs, dtype=dtype, device=device)
-
-    #if step_size length is singular
-    if isinstance(step_size, list) or isinstance(step_size, tuple) or isinstance(step_size, np.ndarray):
-        if len(step_size) != 4:
-            raise ValueError(f"step_size must be a singular float or a list, tuple, or numpy array of length 4, got length {len(step_size)}")
-        
-        scales = torch.as_tensor(step_size, dtype=dtype, device=device)
-    else:
-        scales = torch.as_tensor([step_size, step_size, step_size, step_size], dtype=dtype, device=device)
+    # Convert scales directly to a torch tensor without reassigning the
+    # list-typed parameter to a NumPy array.
+    scales_t = torch.as_tensor(scales, dtype=dtype, device=device)
 
     AA, BB = (0, 1)
 
@@ -341,6 +332,7 @@ def auto_bidirectional_ascan_registration(
         cframe1 = int(np.floor(idx1/bmscan)) #this will handle bmscan
         if cframe1 % 2:
             AA1, BB1 = np.flip((AA, BB))
+            
         cframe2 = int(np.floor(idx2/bmscan)) #this will handle bmscan
         if cframe2 % 2:
             AA2, BB2 = np.flip((AA, BB))
@@ -348,8 +340,8 @@ def auto_bidirectional_ascan_registration(
 
     blur_score_vol = blur_score_vol_torch_frequency if frequency_domain else blur_score_vol_torch_spatial
 
-    new_image_torch1 = process_image_no_plot_torch(image1, best_coeffs, scales, AA=AA1, BB=BB1, dual_edge=dual_edge, mode=mode)
-    new_image_torch2 = process_image_no_plot_torch(image2, best_coeffs, scales, AA=AA2, BB=BB2, dual_edge=dual_edge, mode=mode)
+    new_image_torch1 = process_image_no_plot_torch(image1, best_coeffs, scales_t, AA=AA1, BB=BB1, dual_edge=dual_edge, mode=mode)
+    new_image_torch2 = process_image_no_plot_torch(image2, best_coeffs, scales_t, AA=AA2, BB=BB2, dual_edge=dual_edge, mode=mode)
 
     best_score = blur_score_vol(new_image_torch1).item() + blur_score_vol(new_image_torch2).item()
 
@@ -364,8 +356,13 @@ def auto_bidirectional_ascan_registration(
                         iteration += 1
                         coeffs = torch.as_tensor([c0, c1, c2, c3], dtype=dtype, device=device)
 
-                        new_image_torch1 = process_image_no_plot_torch(image1,coeffs,scales,AA=AA1,BB=BB1,dual_edge=dual_edge,mode=mode)
-                        new_image_torch2 = process_image_no_plot_torch(image2,coeffs,scales,AA=AA2,BB=BB2,dual_edge=dual_edge,mode=mode)
+                        if inverse:
+                            new_image_torch1 = process_image_no_plot_torch(image1.flip(0),coeffs,scales_t,AA=AA1,BB=BB1,dual_edge=dual_edge,mode=mode)
+                            new_image_torch2 = process_image_no_plot_torch(image2.flip(0),coeffs,scales_t,AA=AA2,BB=BB2,dual_edge=dual_edge,mode=mode)
+
+                        else:
+                            new_image_torch1 = process_image_no_plot_torch(image1,coeffs,scales_t,AA=AA1,BB=BB1,dual_edge=dual_edge,mode=mode)
+                            new_image_torch2 = process_image_no_plot_torch(image2,coeffs,scales_t,AA=AA2,BB=BB2,dual_edge=dual_edge,mode=mode)
 
                         score = blur_score_vol(new_image_torch1).item() + blur_score_vol(new_image_torch2).item()
                         if score < best_score:
@@ -413,9 +410,9 @@ def auto_bidirectional_ascan_registration(
             new_image_torch = bscan.clone().detach().to(device=device, dtype=dtype)
 
         new_image_1 = new_image_torch[:,AA::split]
-        new_image_1 = unwarp_polynomial_offset_torch(new_image_1, best_coeffs, scales, mode=mode)
-        new_image_1 = unwarp_polynomial_linear_torch(new_image_1, best_coeffs, scales, mode=mode)
-        new_image_1 = unwarp_polynomial_unified_torch(new_image_1, best_coeffs, scales, mode=mode)
+        new_image_1 = unwarp_polynomial_offset_torch(new_image_1, best_coeffs, scales_t, mode=mode)
+        new_image_1 = unwarp_polynomial_linear_torch(new_image_1, best_coeffs, scales_t, mode=mode)
+        new_image_1 = unwarp_polynomial_unified_torch(new_image_1, best_coeffs, scales_t, mode=mode)
         new_image_torch[:,AA::split] = new_image_1
 
         # if self.splitModeComboBox.currentIndex() == 1:
@@ -427,9 +424,9 @@ def auto_bidirectional_ascan_registration(
 
         if dual_edge:
             new_image_2 = new_image_torch[:,BB::split]
-            new_image_2 = unwarp_polynomial_offset_torch(new_image_2, -1.0*best_coeffs, scales, mode=mode)
-            new_image_2 = unwarp_polynomial_linear_torch(new_image_2, -1.0*best_coeffs, scales,mode=mode)
-            new_image_2 = unwarp_polynomial_unified_torch(new_image_2, -1.0*best_coeffs,scales, mode=mode)
+            new_image_2 = unwarp_polynomial_offset_torch(new_image_2, -1.0*best_coeffs, scales_t, mode=mode)
+            new_image_2 = unwarp_polynomial_linear_torch(new_image_2, -1.0*best_coeffs, scales_t,mode=mode)
+            new_image_2 = unwarp_polynomial_unified_torch(new_image_2, -1.0*best_coeffs,scales_t, mode=mode)
             new_image_torch[:,BB::split] = new_image_2
 
             # if self.splitModeComboBox.currentIndex() == 1:
@@ -440,7 +437,7 @@ def auto_bidirectional_ascan_registration(
             #     new_image_torch[:,BB+1::split] = new_image_2
 
         new_image = new_image_torch.cpu().numpy()
-
+        
         if inverse:
             new_image = new_image[::-1,:]
 

@@ -8,6 +8,12 @@ contributions:
     - id: napari-cool-tools-vol-proc.avg_per_bscan
       title: Average per Bscan
       python_name: napari_cool_tools_vol_proc._averaging_tools:average_per_bscan_plugin
+    - id: napari-cool-tools-vol-proc.speckle_reduction
+      title: Speckle Reduction
+      python_name: napari_cool_tools_vol_proc.speckle_reduction_tools:speckle_reduction_plugin
+    - id: napari-cool-tools-vol-proc.lateral_motion_stabilization
+      title: Lateral Motion Stabilization
+      python_name: napari_cool_tools_vol_proc._averaging_tools:lateral_motion_stabilization_plugin
     - id: napari-cool-tools-vol-proc.project
       title: Projection (Orthogonal)
       python_name: napari_cool_tools_vol_proc._projection_tools:projection_plugin
@@ -74,6 +80,12 @@ contributions:
       autogenerate: true
     - command: napari-cool-tools-vol-proc.avg_per_bscan
       display_name: Average per Bscan
+      autogenerate: true
+    - command: napari-cool-tools-vol-proc.lateral_motion_stabilization
+      display_name: Lateral Motion Stabilization
+      autogenerate: true
+    - command: napari-cool-tools-vol-proc.speckle_reduction
+      display_name: Speckle Reduction
       autogenerate: true
     - command: napari-cool-tools-vol-proc.project
       display_name: Projection (Orthogonal)

@@ -36,6 +36,7 @@ def bscan_yolo_melanoma_seg_plugin(
     CONF_THRESH = 0.45,
     IOU_THRESH = 0.05,
     MIN_CONSECUTIVE_FRAMES = 30,
+    MASK_DETECTION = False
 ):
     """"""
     bscan_yolo_melanoma_seg_thread(
@@ -46,6 +47,7 @@ def bscan_yolo_melanoma_seg_plugin(
         CONF_THRESH=CONF_THRESH,
         IOU_THRESH=IOU_THRESH,
         MIN_CONSECUTIVE_FRAMES=MIN_CONSECUTIVE_FRAMES,
+        MASK_DETECTION=MASK_DETECTION
     )
     return
 
@@ -58,6 +60,7 @@ def bscan_yolo_melanoma_seg_thread(
     CONF_THRESH = 0.45,
     IOU_THRESH = 0.05,
     MIN_CONSECUTIVE_FRAMES = 30,
+    MASK_DETECTION = False
 ):
     """"""
     print("YOLO B-scan melanoma segmentation thread has started\n")
@@ -78,6 +81,18 @@ def bscan_yolo_melanoma_seg_thread(
 
     out_layer = Layer.create(data, add_kwargs, "labels")
     yield (out_layer)
+
+    if MASK_DETECTION:
+        mask = data
+        new_img = img.data.copy()
+
+        #if in mask value is 0, set to 0 in new_img, if value is 1 set to original value in new_img
+        new_img[mask == 1] = 0
+
+        add_kwargs = {}
+        add_kwargs["name"] = f"{img.name}_melanoma_masked"
+        out_layer = Layer.create(new_img, add_kwargs, "image")
+        yield (out_layer)
 
 
     #TODO add function to isolate the labels from the image

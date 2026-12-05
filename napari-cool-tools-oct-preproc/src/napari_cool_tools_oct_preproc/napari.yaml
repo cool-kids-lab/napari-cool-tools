@@ -26,6 +26,9 @@ contributions:
     - id: napari-cool-tools-oct-preproc.split_normalize
       title: Split and Normalize Image
       python_name: napari_cool_tools_oct_preproc._oct_preproc:split_normalize_plugin
+    - id: napari-cool-tools-oct-preproc.kernel_avg_3D
+      title: 3D Kernel Avg
+      python_name: napari_cool_tools_oct_preproc._oct_preproc:generate_axial_averaging_plugin
 
   widgets:
     - command: napari-cool-tools-oct-preproc.auto_contrast
@@ -52,3 +55,6 @@ contributions:
     - command: napari-cool-tools-oct-preproc.octa_gen
       display_name: Generate OCTA Data
       autogenerate: true
+    - command: napari-cool-tools-oct-preproc.kernel_avg_3D
+      display_name: 3D Kernel Avg
+      autogenerate: True
